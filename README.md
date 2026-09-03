@@ -89,6 +89,17 @@ To see the full details on the available configurations, checkout out `:help
 metals-integrations`. The currently available integrations are:
 - [nvim-dap](https://github.com/mfussenegger/nvim-dap)
 - [Telescope](https://github.com/nvim-telescope/telescope.nvim)
+  - **`signatures`** — pick a method from the current project's corpus
+    fetched with the external [`cellar`](https://github.com/VirtusLab/cellar)
+    CLI. Search by method name or by the `argTypes => returnType` signature
+    (e.g. `InBayHistory => IO[List[MemberSearch.Member]]`), preview full
+    type info with `cellar get`, and insert `Owner.method` with its import
+    (`<CR>`). On first run the method index is built by calling `cellar get`
+    on every top-level type — this can take several minutes and is cached to
+    disk for a day. Set `cellar.methodIndex = false` to skip the method
+    index and fall back to the fast type-only picker. Works with Telescope
+    (installed), and falls back to Neovim's built-in selection list without
+    any plugin. Requires `cellar` on PATH.
 
 
 [^no-lspconfig]: If you're familiar with nvim and LSP you'll probably know of

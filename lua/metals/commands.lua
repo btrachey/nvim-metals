@@ -208,6 +208,11 @@ local commands_table = {
     hint = "Show the TASTy representation of a file.",
   },
   {
+    id = "signatures",
+    label = "Signatures",
+    hint = "Pick a symbol from the cellar corpus (search by name or type) and insert it with its import.",
+  },
+  {
     id = "start_ammonite",
     label = "Start Ammonite",
     hint = "Start the Ammonite build server.",

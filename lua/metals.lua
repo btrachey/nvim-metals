@@ -606,4 +606,65 @@ M.commands = function()
   end)
 end
 
+--- Opens the Cellar signature picker.
+-- Uses the Telescope extension when Telescope is installed, otherwise a
+-- dependency-free vim.ui.select fallback.
+function M.signatures()
+  -- Only require the extension when Telescope is present: the extension
+  -- module itself errors at load time without Telescope, which would be a
+  -- spurious notification right before the fallback below.
+  local has_telescope = pcall(require, "telescope")
+  if has_telescope then
+    local ok, ext = pcall(require, "telescope._extensions.metals")
+    if ok and ext then
+      ext.exports.signatures()
+      return
+    end
+  end
+
+  local cellar = require("metals.cellar")
+
+  if not cellar.available() then
+    log.warn_and_show(
+      "The `cellar` CLI is not on your PATH, so the Cellar signature picker cannot run. See https://github.com/VirtusLab/cellar to install it."
+    )
+    return
+  end
+
+  local settings = cellar.settings()
+  if not settings.enabled then
+    log.warn_and_show("The Cellar signature picker is disabled. Set `cellar.enabled` to true to use it.")
+    return
+  end
+
+  cellar.fetch_corpus(function(items, err)
+    if err ~= nil then
+      log.warn_and_show(err)
+      return
+    end
+
+    local choices = {}
+    for _, item in ipairs(items) do
+      choices[#choices + 1] = item.display
+    end
+
+    vim.ui.select(choices, {
+      prompt = "Cellar Signatures:",
+    }, function(choice)
+      if choice ~= nil then
+        local index
+        for i, c in ipairs(choices) do
+          if c == choice then
+            index = i
+            break
+          end
+        end
+        if index ~= nil then
+          cellar.select(items[index])
+        end
+      end
+    end)
+  end)
+end
+
 return M

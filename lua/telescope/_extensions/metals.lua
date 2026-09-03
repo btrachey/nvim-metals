@@ -2,6 +2,7 @@
 -- Big thanks to @akinsho, since most of this was copied and inspired from akinsho/flutter-tools.
 --
 local log = require("metals.log")
+local cellar = require("metals.cellar")
 local commands_table = require("metals.commands").commands_table
 
 local has_telescope, telescope = pcall(require, "telescope")
@@ -16,6 +17,8 @@ local action_state = require("telescope.actions.state")
 local conf = require("telescope.config").values
 local entry_display = require("telescope.pickers.entry_display")
 local finders = require("telescope.finders")
+local previewers = require("telescope.previewers")
+local previewer_utils = require("telescope.previewers.utils")
 local themes = require("telescope.themes")
 local pickers = require("telescope.pickers")
 
@@ -97,8 +100,121 @@ local function commands(opts)
     :find()
 end
 
+--- Maps a neutral cellar item to a Telescope entry.
+-- @param item { fqn = string, signature = string, display = string, searchable?: string, methodName?: string, module? = string }
+local function item_to_entry(item)
+  return {
+    value = item.fqn,
+    fqn = item.fqn,
+    signature = item.signature,
+    display = item.display,
+    methodName = item.methodName,
+    -- Module the symbol was found in (nil for scala-cli / no-module projects);
+    -- used by the previewer to build the correct `cellar get --module` command.
+    module = item.module,
+    -- Fuzzy-filter target. For method entries this is the normalized
+    -- `ownerFqn methodName argTypes => returnType` form, so users can search
+    -- by method name OR by `argTypes => returnType`. Falls back to the
+    -- display text for type-level (non-method) entries.
+    ordinal = item.searchable or item.display,
+  }
+end
+
+local function make_entries(items)
+  local entries = {}
+  for _, item in ipairs(items) do
+    entries[#entries + 1] = item_to_entry(item)
+  end
+  return entries
+end
+
+--- Buffer previewer running `cellar get <fqn>`, cached per symbol.
+-- Each entry carries the module its symbol was found in (`.module`), so the
+-- preview uses the correct `--module` even in a merged multi-module corpus.
+local function cellar_previewer()
+  return previewers.new_buffer_previewer({
+    title = "Cellar Get",
+    get_buffer_by_name = function(_, entry)
+      return entry.fqn
+    end,
+    define_preview = function(self, entry, _)
+      local bufnr = self.state.bufnr
+      -- self.state.bufname is the previously previewed symbol; the named
+      -- buffer is reused without clearing, so skip already-loaded symbols.
+      if self.state.bufname ~= entry.fqn then
+        local cmd = { "cellar", "get", entry.fqn }
+        vim.list_extend(cmd, cellar.module_args(entry.module))
+        previewer_utils.job_maker(cmd, bufnr, {
+          callback = function(bnr)
+            previewer_utils.highlighter(bnr, "scala")
+          end,
+        })
+      end
+    end,
+  })
+end
+
+--- Opens the Cellar signature picker.
+local function signatures()
+  if not cellar.available() then
+    log.warn_and_show(
+      "The `cellar` CLI is not on your PATH, so the Cellar signature picker cannot run. See https://github.com/VirtusLab/cellar to install it."
+    )
+    return
+  end
+
+  local settings = cellar.settings()
+  if not settings.enabled then
+    log.warn_and_show("The Cellar signature picker is disabled. Set `cellar.enabled` to true to use it.")
+    return
+  end
+
+  cellar.fetch_corpus(function(items, err)
+    if err ~= nil then
+      log.warn_and_show(err)
+      return
+    end
+
+    pickers
+      .new({}, {
+        prompt_title = "Cellar Signatures",
+        finder = finders.new_table({
+          results = make_entries(items),
+          -- Passthrough: our entries already carry value/display/ordinal.
+          -- Without this, the default entry maker wraps each table and the
+          -- ordinal becomes the table itself, which breaks fzy filtering.
+          entry_maker = function(entry)
+            return entry
+          end,
+        }),
+        previewer = cellar_previewer(),
+        sorter = conf.generic_sorter({}),
+        attach_mappings = function(_, map)
+          local function confirm(prompt_bufnr)
+            local entry = action_state.get_selected_entry()
+            actions.close(prompt_bufnr)
+            if entry then
+              cellar.select({
+                fqn = entry.fqn,
+                signature = entry.signature,
+                display = entry.display,
+                methodName = entry.methodName,
+                module = entry.module,
+              })
+            end
+          end
+          map("i", "<CR>", confirm)
+          map("n", "<CR>", confirm)
+          return true
+        end,
+      })
+      :find()
+  end)
+end
+
 return telescope.register_extension({
   exports = {
     commands = commands,
+    signatures = signatures,
   },
 })

@@ -166,6 +166,7 @@ local valid_metals_settings = {
 -- but having multiple ways to set "settings" for metals may confuse the user
 -- even more, so it's a risk I think is worth it.
 local valid_nvim_metals_settings = {
+  "cellar",
   "disabledMode",
   "metalsBinaryPath",
   "serverOrg",

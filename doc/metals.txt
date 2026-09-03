@@ -228,6 +228,7 @@ _ones that are sent and used by the server_
 
 _ones that are used internally by `nvim-metals`_
   * |disabledMode|
+  * |g:nvim_metals.cellar|
   * |metalsBinaryPath|
   * |serverOrg|
   * |serverVersion|
@@ -359,6 +360,97 @@ and Ammonite scripts.
 Note: Setting this to a higher version than Metals currently supports won't
 work and you'll just get a warning. So don't be cheeky and think you can bump
 faster than Metals can by using this.
+
+g:nvim_metals.cellar                                      *g:nvim_metals.cellar*
+
+Table of settings for the Cellar signature picker.
+
+Note: unlike the settings above, this one is read directly from `vim.g`
+rather than from the config table passed to |initialize_or_attach()|, so it
+is not part of the validated config-table settings.
+
+g:nvim_metals.cellar.enabled                      *g:nvim_metals.cellar.enabled*
+
+Type: boolean ~
+Default: true ~
+
+If true, the Cellar signature picker is enabled.
+
+g:nvim_metals.cellar.searchLimit              *g:nvim_metals.cellar.searchLimit*
+
+Type: number ~
+Default: 25000 ~
+
+Maximum number of symbols fetched from `cellar search` (`--limit`).
+
+g:nvim_metals.cellar.module                      *g:nvim_metals.cellar.module*
+
+Type: string ~
+Default: nil ~
+
+Optional build module name to pass to `cellar` as `--module <name>`. When
+unset, the module is auto-resolved: for Mill and sbt projects the plugin asks
+the Metals server (|metals.list-build-targets|) for the build targets and
+uses the one containing the current file. If the current file's module cannot
+be inferred (e.g. you're editing the build file at the project root), `cellar`
+search is run for **every** build target and the results are merged and
+deduplicated, so you are never asked to pick a module. scala-cli projects
+never use a module. Set this to pin the picker to a single module for projects
+where the module name does not match the source directory layout.
+
+g:nvim_metals.cellar.methodIndex                *g:nvim_metals.cellar.methodIndex*
+
+Type: boolean ~
+Default: true ~
+
+When true, the picker is built at method-level: each top-level type from
+`cellar search` is expanded with `cellar get` so you can search by method
+name or by the `argTypes => returnType` signature. This first build can take
+several minutes (one `cellar get` per unique type) and the result is cached to
+disk for |g:nvim_metals.cellar.cacheTtlDays| days. Set to false to skip the
+method index and get the faster type-only picker.
+
+g:nvim_metals.cellar.concurrency                  *g:nvim_metals.cellar.concurrency*
+
+Type: number ~
+Default: 10 ~
+
+Maximum number of concurrent `cellar get` invocations while building the
+method index (|g:nvim_metals.cellar.methodIndex|).
+
+g:nvim_metals.cellar.cacheTtlDays                  *g:nvim_metals.cellar.cacheTtlDays*
+
+Type: number ~
+Default: 1 ~
+
+How many days the on-disk method index cache is kept before it is rebuilt.
+
+g:nvim_metals.cellar.progress                    *g:nvim_metals.cellar.progress*
+
+Type: boolean ~
+Default: true ~
+
+When true, the Cellar build reports progress through Neovim's LSP progress
+channel (the same `$/progress` mechanism the Metals server uses): milestone
+`begin`/`end` events are pushed onto the LSP client's progress ring buffer
+(visible via |vim.lsp.status()| in a statusline) and `begin`/`report`/`end`
+events are emitted to the |LspProgress| autocmd so any subscriber can track
+the build. Set to false to keep the build silent.
+
+
+g:nvim_metals.cellar.cacheTtl                    *g:nvim_metals.cellar.cacheTtl*
+
+Type: number ~
+Default: 300 ~
+
+How long the fetched corpus is cached, in seconds.
+
+g:nvim_metals.cellar.timeout                      *g:nvim_metals.cellar.timeout*
+
+Type: number ~
+Default: 180000 ~
+
+Timeout in ms for `cellar` invocations.
 
 inlayHints                                                          *inlayHints*
 
@@ -737,6 +829,7 @@ The following commands are provided by `nvim-metals`:
   * |MetalsShowSemanticdbDetailed|
   * |MetalsShowSemanticdbProto|
   * |MetalsShowTasty|
+  * |MetalsSignatures|
   * |MetalsStartAmmonite|
   * |MetalsStartScalaCli|
   * |MetalsStartServer|
@@ -978,6 +1071,31 @@ MetalsShowSemanticdbProto    Show the proto SemanticDB of the given file you
                                                                *MetalsShowTasty*
 MetalsShowTasty              Show the TASTy representation of the current file.
                              NOTE: This currently only works in Scala 3.
+
+                                                              *MetalsSignatures*
+MetalsSignatures              Opens a picker of the current project's symbols
+                             fetched with the external `cellar` CLI
+                             (github.com/VirtusLab/cellar). Search by symbol
+                             name, return type, parameter type, or extends
+                             clause. Selecting an entry (`<CR>`) inserts the
+                             symbol's short name at the cursor and adds the
+                             import line when it is not already imported, so
+                             you can continuously type the method call.
+
+                             Uses the Telescope extension when Telescope is
+                             installed (with a `cellar get` preview pane);
+                             otherwise falls back to Neovim's built-in
+                             selection list.
+
+                             Requires the `cellar` executable on PATH — see
+                             the cellar repository (github.com/VirtusLab/
+                             cellar). On first use cellar asks a telemetry
+                             consent question; the picker surfaces that
+                             question and runs the chosen `cellar telemetry`
+                             command for you. The corpus fetch can take
+                             30–120 seconds the first time in a project
+                             while cellar builds its index, then is cached
+                             for `nvim_metals.cellar.cacheTtl` seconds.
 
                                                            *MetalsStartAmmonite*
 MetalsStartAmmonite          Start the Ammonite BSP Server.
@@ -1611,6 +1729,19 @@ Then you'll want to explicitly enable it. NOTE that by doing this it will no
 longer be lazy loaded. >
 
   require("telescope").extensions.metals.commands()
+
+<
+
+The Cellar signature picker (|MetalsSignatures|) is also available via
+Telescope when it is installed: >
+
+  :Telescope metals signatures
+
+<
+
+or in a mapping: >
+
+  lua require("telescope").extensions.metals.signatures()
 
 <
 
