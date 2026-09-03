@@ -92,9 +92,12 @@ metals-integrations`. The currently available integrations are:
   - **`signatures`** — pick a method from the current project's corpus
     fetched with the external [`cellar`](https://github.com/VirtusLab/cellar)
     CLI. Search by method name or by the `argTypes => returnType` signature
-    (e.g. `InBayHistory => IO[List[MemberSearch.Member]]`), preview full
-    type info with `cellar get`, and insert `Owner.method` with its import
-    (`<CR>`). On first run the method index is built by calling `cellar get`
+    (e.g. `InBayHistory => IO[List[MemberSearch.Member]]`), and press `<CR>` to
+    insert `Owner.method` with its import.
+  - **Preview** — as you scroll the list, the preview window shows the actual
+    source file for project symbols (scrolled to the method, resolved via the
+    Metals LSP) and falls back to the `cellar get` signature summary for
+    dependency types or when no readable source file is available. On first run the method index is built by calling `cellar get`
     on every top-level type — this can take several minutes and is cached to
     disk for a day. Set `cellar.methodIndex = false` to skip the method
     index and fall back to the fast type-only picker. Works with Telescope

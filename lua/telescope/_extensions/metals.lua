@@ -128,28 +128,203 @@ local function make_entries(items)
   return entries
 end
 
---- Buffer previewer running `cellar get <fqn>`, cached per symbol.
--- Each entry carries the module its symbol was found in (`.module`), so the
--- preview uses the correct `--module` even in a merged multi-module corpus.
+--- Escape a string for safe use inside a Lua pattern.
+-- @param s string
+-- @return string
+local function pat_escape(s)
+  local specials = {
+    ["("] = true,
+    [")"] = true,
+    ["."] = true,
+    ["%"] = true,
+    ["+"] = true,
+    ["-"] = true,
+    ["*"] = true,
+    ["?"] = true,
+    ["["] = true,
+    ["]"] = true,
+    ["^"] = true,
+    ["$"] = true,
+  }
+  local out = {}
+  for i = 1, #s do
+    local c = s:sub(i, i)
+    out[#out + 1] = (specials[c] and ("%" .. c)) or c
+  end
+  return table.concat(out)
+end
+
+--- Finds the 1-based line of a method definition inside a list of source lines.
+-- Matches `def <name>` (tolerating leading modifiers such as `override` /
+-- `private`) where the next non-space character is `(`, `[`, `:` or a space —
+-- covering parameter lists, type-parameter lists, zero-arg and return-type
+-- forms. Ignores call sites because they are not preceded by `def`.
+-- @param lines string[] file contents, 1-based
+-- @param name string method name
+-- @return integer? 1-based line number, or nil when not found
+local function find_def_line(lines, name)
+  if name == nil or name == "" then
+    return nil
+  end
+  local pat = "def%s+" .. pat_escape(name) .. "%s*(.)"
+  for i, line in ipairs(lines) do
+    local cap = line:match(pat)
+    if cap == "(" or cap == "[" or cap == ":" or cap == " " then
+      return i
+    end
+  end
+  return nil
+end
+
+--- Heuristic check that a source file actually declares a top-level type with
+-- the given short name (disambiguates same-named classes in other packages).
+-- @param lines string[]
+-- @param short string short class/object name
+-- @return boolean
+local function file_defines(lines, short)
+  for _, line in ipairs(lines) do
+    -- Lua patterns have no alternation, so each keyword is matched separately.
+    -- A leading space keeps the keyword at a word boundary; the first token
+    -- after it is the declared name (handles `case class`, modifiers like
+    -- `sealed`/`abstract`, type params, etc.).
+    for _, kw in ipairs({ "class", "object", "trait" }) do
+      local rest = line:match("%s" .. kw .. "%s+(%S+)")
+      if rest ~= nil and rest:sub(1, #short) == short then
+        -- Whole-name check: next char (if any) must not be a word char, so
+        -- `Foo` does not match a declared `FooBar`.
+        local nextc = rest:sub(#short + 1, #short + 1)
+        if nextc == "" or not nextc:match("%w") then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+--- Renders a whole source file into the preview buffer, scrolled to `line`.
+-- @param bufnr integer preview buffer id
+-- @param path string absolute source file path
+-- @param lines string[] file contents
+-- @param line? integer 1-based line to scroll to (defaults to top)
+local function render_source(bufnr, path, lines, line)
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+  vim.api.nvim_buf_set_name(bufnr, path)
+  vim.bo[bufnr].filetype = "scala"
+  vim.bo[bufnr].syntax = "on"
+  local target = math.min(line or 1, #lines)
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_get_buf(win) == bufnr then
+      pcall(vim.api.nvim_win_set_cursor, win, { target, 0 })
+      break
+    end
+  end
+end
+
+--- Renders the `cellar get <fqn>` summary into the preview buffer (fallback
+-- for dependency symbols and whenever no readable source file is available).
+-- @param entry table telescope entry (fqn + module)
+-- @param bufnr integer preview buffer id
+local function render_cellar_get(entry, bufnr)
+  local cmd = { "cellar", "get", entry.fqn }
+  vim.list_extend(cmd, cellar.module_args(entry.module))
+  previewer_utils.job_maker(cmd, bufnr, {
+    callback = function(bnr)
+      previewer_utils.highlighter(bnr, "scala")
+    end,
+  })
+end
+
+--- Locates the on-disk source for a symbol's owning class and the line of a
+-- method, via the Metals LSP `workspace/symbol` request. When the symbol is a
+-- project type (or a dependency Metals has indexed to a readable file) the
+-- file is returned; otherwise `on_done(nil, nil, nil)` is called so the caller
+-- can fall back to the `cellar get` summary.
+-- @param client table an LSP client
+-- @param fqn string owning type fully-qualified name
+-- @param methodName? string method to scroll to
+-- @param on_done fun(path: string?, lines: string[]?, method_line: integer?)
+local function locate_source_via_lsp(client, fqn, methodName, on_done)
+  local short = fqn:match("([^.]+)$") or fqn
+  client:request("workspace/symbol", { query = short }, function(err, symbols)
+    if err ~= nil or type(symbols) ~= "table" then
+      on_done(nil, nil, nil)
+      return
+    end
+    -- Unique candidate files, in result order.
+    local seen = {}
+    local candidates = {}
+    for _, sym in ipairs(symbols) do
+      local loc = sym and sym.location
+      if loc ~= nil and loc.uri ~= nil and sym.name == short and seen[loc.uri] == nil then
+        seen[loc.uri] = true
+        candidates[#candidates + 1] = loc.uri
+      end
+    end
+    local idx = 0
+    local function try_next()
+      idx = idx + 1
+      if idx > #candidates then
+        on_done(nil, nil, nil)
+        return
+      end
+      local ok, fname = pcall(vim.uri_to_fname, candidates[idx])
+      if not ok or fname == nil or not vim.fn.filereadable(fname) then
+        try_next()
+        return
+      end
+      local lines = vim.fn.readfile(fname)
+      if not file_defines(lines, short) then
+        try_next()
+        return
+      end
+      on_done(fname, lines, find_def_line(lines, methodName))
+    end
+    try_next()
+  end)
+end
+
+--- Hybrid previewer: shows the actual source file (scrolled to the method) for
+-- project symbols that the Metals LSP can resolve to a readable file, and falls
+-- back to the `cellar get` signature summary otherwise. Each entry carries the
+-- module its symbol was found in (`.module`), so the fallback `--module` flag
+-- is correct even in a merged multi-module corpus.
 local function cellar_previewer()
+  local function entry_key(entry)
+    return entry.fqn .. "#" .. (entry.methodName or "")
+  end
+
   return previewers.new_buffer_previewer({
-    title = "Cellar Get",
+    title = "Cellar",
     get_buffer_by_name = function(_, entry)
-      return entry.fqn
+      return entry_key(entry)
     end,
     define_preview = function(self, entry, _)
       local bufnr = self.state.bufnr
-      -- self.state.bufname is the previously previewed symbol; the named
-      -- buffer is reused without clearing, so skip already-loaded symbols.
-      if self.state.bufname ~= entry.fqn then
-        local cmd = { "cellar", "get", entry.fqn }
-        vim.list_extend(cmd, cellar.module_args(entry.module))
-        previewer_utils.job_maker(cmd, bufnr, {
-          callback = function(bnr)
-            previewer_utils.highlighter(bnr, "scala")
-          end,
-        })
+      local key = entry_key(entry)
+      -- telescope sets state.bufname to the key of the entry it is previewing;
+      -- a mismatch means this render is stale (the user scrolled on).
+      if self.state.bufname ~= key then
+        return
       end
+
+      local client = vim.lsp.get_clients({ name = "metals" })[1] or vim.lsp.get_clients()[1]
+      if client == nil then
+        render_cellar_get(entry, bufnr)
+        return
+      end
+
+      locate_source_via_lsp(client, entry.fqn, entry.methodName, function(fname, lines, method_line)
+        -- Stale-response guard: only paint if the user is still on this entry.
+        if self.state.bufname ~= key then
+          return
+        end
+        if fname ~= nil and lines ~= nil then
+          render_source(bufnr, fname, lines, method_line)
+        else
+          render_cellar_get(entry, bufnr)
+        end
+      end)
     end,
   })
 end

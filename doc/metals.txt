@@ -1083,9 +1083,11 @@ MetalsSignatures              Opens a picker of the current project's symbols
                              you can continuously type the method call.
 
                              Uses the Telescope extension when Telescope is
-                             installed (with a `cellar get` preview pane);
-                             otherwise falls back to Neovim's built-in
-                             selection list.
+                             installed (with a live preview pane that shows
+                             the source file for project symbols, scrolled to
+                             the method, and falls back to a `cellar get`
+                             summary otherwise); otherwise falls back to
+                             Neovim's built-in selection list.
 
                              Requires the `cellar` executable on PATH — see
                              the cellar repository (github.com/VirtusLab/
