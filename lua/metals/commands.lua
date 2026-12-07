@@ -168,6 +168,12 @@ local commands_table = {
     hint = "Scan all workspace sources.",
   },
   {
+    id = "search_by_signature",
+    label = "Search by Signature",
+    hint = "Search for symbols by their signature.",
+    nargs = "?",
+  },
+  {
     id = "show_build_target_info",
     label = "Show build target info",
     hint = "Show the info of a specific build target.",

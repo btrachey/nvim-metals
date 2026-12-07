@@ -258,6 +258,63 @@ M.scan_sources = function()
   execute_command({ command = "metals.sources-scan" })
 end
 
+M.search_by_signature = function(signature_opt)
+  local function do_search(signature)
+    local function show_results(err, _, resp)
+      if err then
+        log.error_and_show(string.format("Search by signature failed: %s", err.message))
+        return
+      end
+      local results = resp and resp.result
+      if not results or vim.tbl_isempty(results) then
+        vim.notify("No results found.")
+        return
+      end
+      -- Results are SymbolInformation objects: { name, kind, location: { uri, range }, containerName }.
+      -- Build quickfix items from each symbol's nested location.
+      local items = {}
+      for _, sym in ipairs(results) do
+        local loc = sym.location
+        if loc and loc.range then
+          local name = sym.name or ""
+          local owner = sym.containerName
+          local text = name
+          if owner ~= nil and owner ~= "" then
+            text = owner .. "." .. name
+          end
+          table.insert(items, {
+            filename = vim.uri_to_fname(loc.uri),
+            lnum = loc.range['start'].line + 1,
+            col = loc.range['start'].character + 1,
+            lcol = loc.range['end'].character + 1,
+            text = text,
+          })
+        end
+      end
+      if vim.tbl_isempty(items) then
+        vim.notify("No results found.")
+      else
+        vim.fn.setqflist({}, " ", {
+          title = "Metals: Search by Signature",
+          items = items,
+        })
+        vim.cmd("copen")
+      end
+    end
+    execute_command({ command = "metals.search-by-signature", arguments = { signature } }, show_results)
+  end
+
+  if signature_opt and signature_opt ~= "" then
+    do_search(signature_opt)
+  else
+    vim.ui.input({ prompt = "Signature: " }, function(signature)
+      if signature ~= nil and signature ~= "" then
+        do_search(signature)
+      end
+    end)
+  end
+end
+
 M.reset_choice = function()
   execute_command({ command = "metals.reset-choice" })
 end
